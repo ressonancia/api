@@ -23,4 +23,4 @@ supervisord.pid
 .rnd
 /.coverage
 --cache-directory
-.gitignore
+.gitignore/config/ressonance_default_apps.php

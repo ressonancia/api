@@ -2,9 +2,12 @@
 
 namespace App\Console\Commands;
 
+use App\Models\App;
+use App\Models\Organization;
 use App\Models\User;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 
 class Install extends Command
 {
@@ -52,10 +55,64 @@ class Install extends Command
             $this->info('Password: '.$password);
         }
 
+        if (is_array(config('ressonance_default_apps', false))) {
+            $this->installDefaultApps(
+                config('ressonance_default_apps', [])
+            );
+        }
+
         $this->info('Access ressonance at port 80.');
         $this->info('Access ressonance api port 8000.');
         $this->info('Ressonance websockets API is running at port '
             .data_get(config('reverb'), 'servers.reverb.port').'.');
+    }
+
+    /**
+     * Upsert the apps declared at config/ressonance_default_apps.php
+     * into the admin organization. Self-hosted instances mount this file.
+     */
+    private function installDefaultApps(array $apps = []): bool
+    {
+        $validator = Validator::make(['apps' => $apps], [
+            'apps' => 'array',
+            'apps.*.app_name' => 'required|string',
+            'apps.*.app_language_choice' => 'nullable|string',
+            'apps.*.app_id' => 'required|string|distinct',
+            'apps.*.app_key' => 'required|string|distinct',
+            'apps.*.app_secret' => 'required|string',
+        ]);
+
+        if ($validator->fails()) {
+            $this->error('Invalid default apps configuration:');
+
+            foreach ($validator->errors()->all() as $message) {
+                $this->error($message);
+            }
+
+            return false;
+        }
+
+        $organization = User::whereEmail($this->email)->firstOrFail()
+            ->organizations()
+            ->wherePivot('role', Organization::ROLE_OWNER)
+            ->firstOrFail();
+
+        foreach ($apps as $defaultApp) {
+            App::withTrashed()->updateOrCreate(
+                ['app_id' => $defaultApp['app_id']],
+                [
+                    'organization_id' => $organization->id,
+                    'app_name' => $defaultApp['app_name'],
+                    'app_language_choice' => $defaultApp['app_language_choice'] ?? null,
+                    'app_key' => $defaultApp['app_key'],
+                    'app_secret' => $defaultApp['app_secret'],
+                ]
+            )->restore();
+        }
+
+        $this->info('Default apps installed: '.count($apps).'.');
+
+        return true;
     }
 
     private function shouldInstallRessonance(): bool
