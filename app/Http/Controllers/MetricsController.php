@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\App;
+use App\Models\Organization;
 use App\Services\AppMetricsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
@@ -13,13 +13,13 @@ class MetricsController extends Controller
         private AppMetricsService $appMetricsService,
     ) {}
 
-    public function index(): JsonResponse
+    public function index(Organization $organization): JsonResponse
     {
-        $user = Auth::user();
-        $organizationIds = $user->organizations()->pluck('organizations.id');
+        if (Auth::user()->cannot('view', $organization)) {
+            abort(403);
+        }
 
-        $apps = App::with('organization')
-            ->whereIn('organization_id', $organizationIds)
+        $apps = $organization->apps()
             ->orderBy('created_at', 'desc')
             ->get();
 
@@ -33,8 +33,8 @@ class MetricsController extends Controller
                 'app_id' => $app->app_id,
                 'app_name' => $app->app_name,
                 'app_language_choice' => $app->app_language_choice,
-                'organization_id' => $app->organization_id,
-                'organization_name' => $app->organization?->name,
+                'organization_id' => $organization->id,
+                'organization_name' => $organization->name,
                 'current_connections' => $connectionsByApp[$app->id] ?? 0,
             ];
         }

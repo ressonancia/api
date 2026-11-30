@@ -8,7 +8,7 @@ use Illuminate\Auth\Middleware\EnsureEmailIsVerified;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Http;
 
-test('user can fetch metrics only for apps in their organizations', function () {
+test('user can fetch metrics for apps in their organization', function () {
     $user = $this->login();
     $organization = $user->organizations()->first();
 
@@ -29,7 +29,7 @@ test('user can fetch metrics only for apps in their organizations', function () 
         'app_language_choice' => 'node',
     ]);
 
-    // Belongs to another organization — must not be returned
+    // Belongs to another user's organization
     $anotherUser = User::factory()->create();
     $otherApp = App::factory()->create([
         'organization_id' => $anotherUser->organizations()->first()->id,
@@ -42,16 +42,18 @@ test('user can fetch metrics only for apps in their organizations', function () 
         "*/apps/{$otherApp->app_id}/connections*" => Http::response(['connections' => 99], 200),
     ]);
 
-    $response = $this->getJson(route('api.metrics.index'));
+    $response = $this->getJson(route('api.metrics.index', $organization));
 
     $response->assertStatus(Response::HTTP_OK);
     $data = collect($response->json());
 
-    expect($data)->toHaveCount(2);
+    // Only apps from the requested organization should be returned
+    expect($data)->toHaveCount(1);
+    expect($data->pluck('app_id')->all())->not->toContain($appTwo->app_id);
     expect($data->pluck('app_id')->all())->not->toContain($otherApp->app_id);
 
-    $firstMetric = $data->firstWhere('app_id', $appOne->app_id);
-    expect($firstMetric)->toMatchArray([
+    $metric = $data->firstWhere('app_id', $appOne->app_id);
+    expect($metric)->toMatchArray([
         'id' => $appOne->id,
         'app_id' => $appOne->app_id,
         'app_name' => 'Primary App',
@@ -60,16 +62,17 @@ test('user can fetch metrics only for apps in their organizations', function () 
         'organization_name' => $organization->name,
         'current_connections' => 14,
     ]);
+});
 
-    $secondMetric = $data->firstWhere('app_id', $appTwo->app_id);
-    expect($secondMetric)->toMatchArray([
-        'id' => $appTwo->id,
-        'app_id' => $appTwo->app_id,
-        'app_name' => 'Secondary App',
-        'organization_id' => $secondOrganization->id,
-        'organization_name' => 'Second Org',
-        'current_connections' => 3,
-    ]);
+test('user cannot fetch metrics for an organization they do not belong to', function () {
+    $this->login();
+
+    $otherUser = User::factory()->create();
+    $unauthorizedOrg = $otherUser->organizations()->first();
+
+    $response = $this->getJson(route('api.metrics.index', $unauthorizedOrg));
+
+    $response->assertStatus(Response::HTTP_FORBIDDEN);
 });
 
 test('metrics gracefully defaults to zero when reverb fails', function () {
@@ -84,7 +87,7 @@ test('metrics gracefully defaults to zero when reverb fails', function () {
         "*/apps/{$app->app_id}/connections*" => Http::response([], 500),
     ]);
 
-    $response = $this->getJson(route('api.metrics.index'));
+    $response = $this->getJson(route('api.metrics.index', $organization));
 
     $response->assertStatus(Response::HTTP_OK);
     $response->assertJsonFragment([
@@ -93,12 +96,56 @@ test('metrics gracefully defaults to zero when reverb fails', function () {
     ]);
 });
 
-test('user gets empty list when organizations have no apps', function () {
-    $this->login();
+test('metrics gracefully defaults to zero when reverb response payload lacks connections key', function () {
+    $user = $this->login();
+    $organization = $user->organizations()->first();
+
+    $app = App::factory()->create([
+        'organization_id' => $organization->id,
+    ]);
+
+    Http::fake([
+        "*/apps/{$app->app_id}/connections*" => Http::response(['status' => 'ok'], 200),
+    ]);
+
+    $response = $this->getJson(route('api.metrics.index', $organization));
+
+    $response->assertStatus(Response::HTTP_OK);
+    $response->assertJsonFragment([
+        'app_id' => $app->app_id,
+        'current_connections' => 0,
+    ]);
+});
+
+test('metrics returns zero and skips reverb call when websocket integration is disabled', function () {
+    config(['ressonance.websocket_integration' => false]);
+
+    $user = $this->login();
+    $organization = $user->organizations()->first();
+
+    $app = App::factory()->create([
+        'organization_id' => $organization->id,
+    ]);
 
     Http::fake();
 
-    $response = $this->getJson(route('api.metrics.index'));
+    $response = $this->getJson(route('api.metrics.index', $organization));
+
+    $response->assertStatus(Response::HTTP_OK);
+    $response->assertJsonFragment([
+        'app_id' => $app->app_id,
+        'current_connections' => 0,
+    ]);
+    Http::assertNothingSent();
+});
+
+test('user gets empty list when organization has no apps', function () {
+    $user = $this->login();
+    $organization = $user->organizations()->first();
+
+    Http::fake();
+
+    $response = $this->getJson(route('api.metrics.index', $organization));
 
     $response->assertStatus(Response::HTTP_OK);
     $response->assertExactJson([]);
@@ -108,13 +155,17 @@ test('user gets empty list when organizations have no apps', function () {
 test('user needs to be logged in to view metrics', function () {
     $this->withMiddleware(Authenticate::class);
 
-    $this->getJson(route('api.metrics.index'))->assertUnauthorized();
+    $organization = Organization::factory()->create();
+
+    $this->getJson(route('api.metrics.index', $organization))->assertUnauthorized();
 });
 
 test('user needs to verify email to view metrics', function () {
     $this->withMiddleware(EnsureEmailIsVerified::class);
 
-    $this->getJson(route('api.metrics.index'))->assertForbidden();
+    $organization = Organization::factory()->create();
+
+    $this->getJson(route('api.metrics.index', $organization))->assertForbidden();
 });
 
 test('backoffice apps endpoint returns metrics for all apps', function () {

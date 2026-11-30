@@ -41,11 +41,11 @@ class AppMetricsService
 
         foreach ($apps as $app) {
             $connections = 0;
-            $connectionsResponse = $connectionResponses[(string) $app->id] ?? $connectionResponses[$app->id] ?? null;
+            $connectionsResponse = data_get($connectionResponses, $app->id);
 
             if ($connectionsResponse instanceof Response && $connectionsResponse->successful()) {
                 $connectionsData = $connectionsResponse->json();
-                $connections = $connectionsData['connections'] ?? 0;
+                $connections = data_get($connectionsData, 'connections', 0);
             }
 
             $connectionsByApp[$app->id] = (int) $connections;
