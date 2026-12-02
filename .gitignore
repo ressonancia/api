@@ -24,3 +24,4 @@ supervisord.pid
 /.coverage
 --cache-directory
 .gitignore/config/ressonance_default_apps.php
+.serena

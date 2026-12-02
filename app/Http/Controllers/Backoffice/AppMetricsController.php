@@ -4,42 +4,34 @@ namespace App\Http\Controllers\Backoffice;
 
 use App\Http\Controllers\Controller;
 use App\Models\App;
+use App\Models\Organization;
+use App\Services\AppMetricsService;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 
 class AppMetricsController extends Controller
 {
+    public function __construct(
+        private AppMetricsService $appMetricsService,
+    ) {}
+
     public function index(): JsonResponse
     {
-        $apps = App::with('user')->get();
+        $apps = App::with('organization.users')->get();
+        $connectionsByApp = $this->appMetricsService->getCurrentConnections($apps);
 
         $metrics = [];
-        $startOfMonthTimestamp = Carbon::now()->startOfMonth()->getTimestamp();
-
-        $appIds = $apps->pluck('app_id')->toArray();
-
-        $allConnections = DB::table('pulse_values')
-            ->where('type', 'reverb_connections')
-            ->whereIn('key', $appIds)
-            ->pluck('value', 'key');
-
-        $allMessages = DB::table('pulse_aggregates')
-            ->where('type', 'reverb_message')
-            ->whereIn('key', $appIds)
-            ->where('bucket', '>=', $startOfMonthTimestamp)
-            ->where('aggregate', 'count')
-            ->groupBy('key')
-            ->selectRaw('\'key\', sum(value) as total')
-            ->pluck('total', 'key');
 
         foreach ($apps as $app) {
+            $owner = $app->organization
+                ? $app->organization->users->where('pivot.role', Organization::ROLE_OWNER)->first()
+                : null;
+
             $metrics[] = [
                 'app_name' => $app->app_name,
                 'app_id' => $app->app_id,
-                'user_email' => $app->user ? $app->user->email : null,
-                'current_connections' => (int) ($allConnections[$app->app_id] ?? 0),
-                'messages_sent' => (int) ($allMessages[$app->app_id] ?? 0),
+                'user_mail' => $owner ? $owner->email : ($app->organization && $app->organization->users->first() ? $app->organization->users->first()->email : null),
+                'current_connections' => $connectionsByApp[$app->id] ?? 0,
+                'messages_sent' => 0,
             ];
         }
 
