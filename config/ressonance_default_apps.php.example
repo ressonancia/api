@@ -1,0 +1,23 @@
+<?php
+
+/*
+|--------------------------------------------------------------------------
+| Ressonance Default Apps
+|--------------------------------------------------------------------------
+|
+| Copy or mount this file as config/ressonance_default_apps.php to provision
+| apps on self-hosted instances. The ressonance:install command upserts each
+| app by app_id into the admin organization every time it runs.
+| Read secrets from the environment so they can come from a vault.
+|
+*/
+
+return [
+    [
+        'app_name' => 'Billing',
+        'app_language_choice' => 'Laravel',
+        'app_id' => env('BILLING_APP_ID', '1000000001'),
+        'app_key' => env('BILLING_APP_KEY'),
+        'app_secret' => env('BILLING_APP_SECRET'),
+    ],
+];
