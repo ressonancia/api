@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rules\Password;
 
 class Install extends Command
 {
@@ -25,12 +26,9 @@ class Install extends Command
      */
     protected $description = 'This command creates users and all necesary structure to run ressonance im production for selfhosted instances.';
 
-    /**
-     * Email to be seeded at the first run.
-     *
-     * @var string
-     */
-    protected $email = 'admin@ressonance.com';
+    private const DEFAULT_NAME = 'Admin User';
+
+    private const DEFAULT_EMAIL = 'admin@ressonance.com';
 
     /**
      * Execute the console command.
@@ -41,18 +39,26 @@ class Install extends Command
         $this->call('migrate', ['--force' => true]);
 
         if ($this->shouldInstallRessonance()) {
+            if (! $this->provisionUserIsValid()) {
+                return self::FAILURE;
+            }
+
             self::installOauthClients();
 
-            $password = uniqid();
-            User::create([
-                'name' => 'Admin User',
-                'email' => $this->email,
+            $password = $this->provisionPassword() ?? uniqid();
+            $user = User::create([
+                'name' => $this->provisionName(),
+                'email' => $this->provisionEmail(),
                 'email_verified_at' => now(),
-                'password' => bcrypt($password),
+                'password' => $password,
             ]);
 
-            $this->info('User: '.User::get()->last()->email);
-            $this->info('Password: '.$password);
+            $this->info('User: '.$user->email);
+            $this->info('Password: '.(
+                $this->provisionPassword()
+                    ? 'provided by RESSONANCE_PROVISION_USER_PASSWORD'
+                    : $password
+            ));
         }
 
         if (is_array(config('ressonance_default_apps', false))) {
@@ -92,7 +98,7 @@ class Install extends Command
             return false;
         }
 
-        $organization = User::whereEmail($this->email)->firstOrFail()
+        $organization = User::whereEmail($this->provisionEmail())->firstOrFail()
             ->organizations()
             ->wherePivot('role', Organization::ROLE_OWNER)
             ->firstOrFail();
@@ -117,7 +123,47 @@ class Install extends Command
 
     private function shouldInstallRessonance(): bool
     {
-        return is_null(User::whereEmail($this->email)->first());
+        return is_null(User::whereEmail($this->provisionEmail())->first());
+    }
+
+    private function provisionUserIsValid(): bool
+    {
+        $validator = Validator::make([
+            'name' => $this->provisionName(),
+            'email' => $this->provisionEmail(),
+            'password' => $this->provisionPassword(),
+        ], [
+            'name' => 'required|string|max:255',
+            'email' => 'required|string|email|max:255',
+            'password' => ['nullable', 'string', Password::min(8)->mixedCase()->numbers()],
+        ]);
+
+        if ($validator->fails()) {
+            $this->error('Invalid provision user configuration:');
+
+            foreach ($validator->errors()->all() as $message) {
+                $this->error($message);
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private function provisionName(): string
+    {
+        return config('ressonance.provision.user.name') ?: self::DEFAULT_NAME;
+    }
+
+    private function provisionEmail(): string
+    {
+        return config('ressonance.provision.user.email') ?: self::DEFAULT_EMAIL;
+    }
+
+    private function provisionPassword(): ?string
+    {
+        return config('ressonance.provision.user.password') ?: null;
     }
 
     public static function installOauthClients(): void

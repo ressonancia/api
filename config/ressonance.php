@@ -77,4 +77,22 @@ return [
         'RESSONANCE_MAX_ORGANIZATIONS_PER_USER',
         20
     ),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Provisioned Admin User
+    |--------------------------------------------------------------------------
+    |
+    | Admin user created by the ressonance:install command on the first run.
+    | Empty values fall back to the defaults, and a random password is
+    | generated and printed when no password is provided.
+    |
+    */
+    'provision' => [
+        'user' => [
+            'name' => env('RESSONANCE_PROVISION_USER_NAME'),
+            'email' => env('RESSONANCE_PROVISION_USER_EMAIL'),
+            'password' => env('RESSONANCE_PROVISION_USER_PASSWORD'),
+        ],
+    ],
 ];
